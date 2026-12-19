@@ -1,0 +1,8 @@
+{
+  "facts": {
+    "current": {"value": "120", "source": "E1", "quote": "2025年营业收入120亿元"},
+    "previous": {"value": "100", "source": "E2", "quote": "2024年营业收入100亿元"}
+  },
+  "evidence": {"E1": "2025年营业收入120亿元", "E2": "2024年营业收入100亿元"},
+  "rule": {"op": "ge", "left": "(current / previous - 1) * 100", "right": "20", "unit": "%"}
+}

@@ -38,7 +38,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--config", default=Path("config/config.ultra.yaml"), type=Path)
+    parser.add_argument("--config", default=Path("config/finagent.yaml"), type=Path)
     parser.add_argument("--workers", default=4, type=int)
     args = parser.parse_args()
 

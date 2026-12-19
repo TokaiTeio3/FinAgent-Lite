@@ -6,7 +6,7 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 INPUT_PATH=""
 OUTPUT_PATH=""
-CONFIG_PATH="${SCRIPT_DIR}/config/config.ultra.yaml"
+CONFIG_PATH="${SCRIPT_DIR}/config/finagent.yaml"
 WORKERS="4"
 BOOTSTRAP_PYTHON=""
 SKIP_INSTALL="false"
@@ -21,7 +21,7 @@ show_help() {
   --output PATH         不存在或为空的性能复现输出目录
 
 可选参数：
-  --config PATH         配置文件，默认 config/config.ultra.yaml
+  --config PATH         配置文件，默认 config/finagent.yaml
   --workers N           API 并发数，默认 4
   --python PATH         用于创建虚拟环境的 Python 解释器
   --skip-install        复用现有 .venv，跳过依赖安装

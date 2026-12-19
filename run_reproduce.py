@@ -72,7 +72,7 @@ def main() -> None:
     parser.add_argument("--questions-dir", type=Path)
     parser.add_argument("--processed-data", type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--config", default=Path("config/config.ultra.yaml"), type=Path)
+    parser.add_argument("--config", default=Path("config/finagent.yaml"), type=Path)
     parser.add_argument("--workers", default=4, type=int)
     args = parser.parse_args()
 

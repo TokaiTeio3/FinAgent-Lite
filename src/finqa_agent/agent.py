@@ -68,10 +68,19 @@ class CleanFinancialQAAgent(
             audit_logger=audit_logger,
         )
         runtime_dir = Path(str(data_cfg.get("runtime_index_dir", "runtime_index")))
-        self.index = DocumentIndex(
-            docs_dir=str(data_cfg.get("docs_dir", "data/processed_pymupdf4llm_merged_normalized")),
-            cache_dir=runtime_dir,
-        )
+        if (config.get("retrieval") or {}).get("backend") == "sqlite_fts5":
+            from .retrieval.sparse_adapter import SparseDocumentIndex
+            self.index = SparseDocumentIndex(
+                docs_dir=str(data_cfg.get("docs_dir", "data/processed_pymupdf4llm_merged_normalized")),
+                cache_dir=runtime_dir,
+                database=str(data_cfg.get("sparse_database", runtime_dir / "sections.sqlite3")),
+                synonym_path=str(data_cfg.get("synonyms", "query_resources/synonyms.yaml")),
+            )
+        else:
+            self.index = DocumentIndex(
+                docs_dir=str(data_cfg.get("docs_dir", "data/processed_pymupdf4llm_merged_normalized")),
+                cache_dir=runtime_dir,
+            )
         self.index.load()
         self.planner = QueryPlanner(self.llm, int(profile.get("query_max_tokens", 1200)))
         self.executor = RestrictedPythonExecutor()
@@ -84,3 +93,11 @@ class CleanFinancialQAAgent(
             str(data_cfg.get("prior_api_answer_memory", runtime_dir / "prior_api_answer_memory.json")),
             enabled=bool(profile.get("use_prior_api_answer_memory", False)),
         )
+
+    def answer_question(self, question: Dict[str, object]) -> AnswerResult:
+        if question.get("formal"):
+            from .reasoning.formal_workflow import formal_answer
+            answer = formal_answer(self, question)
+            if answer is not None:
+                return answer
+        return super().answer_question(question)

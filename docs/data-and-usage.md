@@ -1,44 +1,37 @@
-# 数据与使用说明
+# 数据与 MinerU 处理
 
-## 公开了什么
+## 输入布局
 
-本仓库只发布实现代码、配置模板、测试、合成样例和人工整理的设计说明。它从原工程按文件白名单导出，再建立新的 Git 历史；不会把私有比赛仓库的旧提交变为公开。
+~~~text
+input/
+  financial_reports/report.pdf
+  financial_contracts/contract.pdf
+  insurance/policy.pdf
+  regulatory/rule.txt
+  research/research.md
+~~~
 
-`financial_qa_agent/tests/fixtures/corpus/` 中的五份文件是合成的微型示例。它们用于验证领域检索、页码保留、结构化回答和 HTTP 流程，数值与条款不代表实际公司或真实保险产品。`ground_truth.json` 也是合成的测试标注。
+支持 PDF、Markdown、TXT、HTML、MinerU Content List v1 JSON。每个文档只能提供一种输入，重复 doc_id 会失败。输入 JSON 必须是内容块数组，不是 MinerU 的任务状态响应。
 
-## 没有公开什么
+## 解析与产物
 
-- 官方原始文档、比赛题目、完整标注及参考答案。
-- 提交 CSV、API 请求/响应日志、真实证据原文全集。
-- 解析结果、索引缓存、虚拟环境、临时文件、API Key。
-- 包含比赛材料或个人信息的原始报告文件。
+~~~powershell
+python -m pip install -r requirements-mineru.txt
+python finagent.py preprocess --input input --output output/preprocessed --parse-pdf
+~~~
 
-源文档可公开访问，不代表比赛整理后的数据、题库和标注可以再次分发。因此本仓库不附带下载镜像，也不声称取得了第三方数据的再分发授权。真实 badcase 只保留必要的事实转述和少量数值，不附带整页材料。
+输出必须新建或为空，不覆盖既有结果，也不写入输入目录。PDF 通过 MinerU 4.x 的 mineru-kit parse 解析全部页；依赖和模型权重需在实际机器上准备。未安装命令或解析超时会报错，不静默退回另一个解析器。
 
-## 接入自己的数据
+产物包括 processed_data/<domain>/*.md、sections.jsonl、index.sqlite3 和 manifest.json。章节按 Markdown 标题层级保存，表格保留整体；长正文分块可有 overlap。已知页码来自 Markdown 页标记或 Content List 的 page_idx；无页码时保存空集合，不编造页号。大型表格超过软字符上限时，后续证据装配仍要控制模型预算。
 
-1. 仅使用你有权处理的文档；遵守数据提供方的条款和个人信息要求。
-2. `run_preprocess.py` 将原始数据转换为保留页码的 Markdown，使用方式见 [运行说明](competition-reproduction.md)。
-3. 交互工程设置 `FINQA_DATA_ROOT` 指向标准化后的目录，五个领域使用下列目录名：
+正式原始数据包可使用 run_preprocess.py --input <目录或ZIP> --output <新目录>，默认 MinerU；原 PyMuPDF4LLM 代码保留，使用 --parser pymupdf4llm。ZIP 解压复用现有路径穿越检查。
 
-```text
-<data_root>/
-  financial_reports/*.md
-  financial_contracts/*.md
-  insurance/*.md
-  regulatory/*.md
-  research/*.md
-```
+MinerU 格式参考：[输出契约](https://opendatalab.github.io/MinerU/reference/output_files/)、[安装与解析](https://opendatalab.github.io/MinerU/quick_start/)。
 
-每份 Markdown 可以用 `<!-- page: 1; source: page_0001.md -->` 标识物理页。每个领域目前读取该目录下的 `.md` 文件，不递归扫描任意目录，也不直接解析 PDF。
+## 数据与模型边界
 
-4. 在 `financial_qa_agent/` 中执行 `python scripts/build_page_index.py`。数据变化后重新构建索引；不要公开生成的索引。
-5. 如果有合法题库，可显式运行 `python scripts/evaluate_ground_truth.py --ground-truth <题库路径> --mode agent`。真实模型模式会发送问题与检索片段到配置的模型服务并产生费用。
+examples 是合成数据，可公开用于离线回归。完整比赛语料、标注、提交答案、日志和索引不上传。使用自己的数据前需确认授权；模型调用会发送问题与选定证据到配置的服务。
 
-比赛成绩来自原始提交和报告；复现需要原数据以及可用的模型快照。公开 Demo 不保证复现榜单分数。数据源或模型变更后，新的结果应该单独记录。
+同义资源恢复自已有 Financial-QA/query_resources/synonyms.yaml，用于检索扩展；同义组不代表财务口径严格相等。规则裁决必须绑定原始证据，不按实体名或题号预设答案。
 
-## 运行边界
-
-仅建议绑定到 `127.0.0.1` 进行本地实验。当前 FastAPI 应用没有鉴权、配额限制或租户隔离，不应直接暴露到公网。文档内容也可能包含提示注入，领域工具的文档不是可信指令，模型引用需要后续约束。
-
-本项目用于技术展示，不构成投资、保险、法律或合规建议。公开源码本身不改变第三方数据与依赖的许可；本次未替作者选择独立的代码许可证。
+代码公开不改变第三方数据与依赖的许可。API Key 只放本地环境，不进入 Git。通用 Python 计算器不是安全隔离沙箱，不应将本地 CLI 直接作为公网任意代码执行服务。

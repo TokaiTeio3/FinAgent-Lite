@@ -1,0 +1,2 @@
+# Install in a dedicated parsing environment; model weights are downloaded by MinerU.
+mineru>=4.0,<5

@@ -1,0 +1,7 @@
+{
+  "qid": "demo_001",
+  "domain": "financial_reports",
+  "answer_format": "mcq",
+  "question": "示例公司2025年营业收入比2024年增长多少？判断下列说法。",
+  "options": {"A": "增长20%", "B": "增长50%"}
+}

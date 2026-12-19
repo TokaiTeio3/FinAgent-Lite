@@ -1,143 +1,115 @@
-# 金融文档问答 Agent
+# FinAgent-Lite
 
-天池 AFAC 2026 赛道四：金融长文本问答挑战参赛项目
+低 Token 开销的金融长文本检索与问答 Agent。
 
-面向年报、债券募集说明书、保险条款、监管法规和行业研报五类长文档，构建以证据检索为基础的金融问答 Agent，支持文档定位、跨文档比较、条款核验、金融计算及结构化答案生成。
+天池 AFAC 竞赛赛题四参赛作品，B 榜得分 **93.11**，排名 **18**，榜单最高分 **93.50**。面向年报、债券募集说明书、保险条款、监管法规及行业研报，通过规则化语义扩展、混合检索、形式化命题和程序裁决控制模型推理负担，支持跨文档核验、金融计算与结构化回答。
 
-## 比赛效果
-
-竞赛 B 榜得分 **93.11**，排名 **18**，榜单最高分 **93.50**。
-<img width="1144" height="271" alt="image" src="https://github.com/user-attachments/assets/77e21168-183e-46e8-8ed0-257795661cc1" />
-
-提交报告记录的一次 100 题全量运行结果如下：
-
-| 指标 | 结果 |
-|---|---|
-| 覆盖范围 | 五个领域，各 20 题 |
-| 推理模型 | Qwen3.7-Max，固定模型快照 |
-| 并发数 | 4 workers |
-| API 调用 | 248 次成功，0 次错误 |
-| 推理耗时 | 24 分 14.296 秒 |
-| 输入 / 输出 Token | 540,656 / 32,149 |
-| 总 Token | 572,805 |
-
-耗时统计从索引就绪后开始，不包含文档解析。API 调用成功率描述运行可靠性，不等于答题准确率；以上数据为比赛期间提交运行的记录。
+<img width="1144" height="271" alt="AFAC competition result" src="https://github.com/user-attachments/assets/77e21168-183e-46e8-8ed0-257795661cc1" />
 
 ## 技术方案
 
-系统将长文档问答组织为“问题约束解析—分层检索—证据整理—动态裁决或计算—答案审计”的流程，重点控制证据的主体、期间、指标、单位和适用条件。
-
-~~~mermaid
-flowchart TD
-    Q[问题与选项] --> A[原子约束解析]
-    A --> D[文档定位：实体、别名、标题与年份]
-    D --> R[页面检索：BM25 与关键词锚点]
-    R --> E[证据胶囊与覆盖检查]
-    E -->|证据不足| B[Query Repair / Bridge 补检索]
-    B --> R
-    E -->|证据满足要求| J[动态任务路由]
-    J --> O[联合裁决或逐选项核验]
-    J --> C[受限计算程序执行]
-    O --> F[一致性检查与结构化输出]
-    C --> F
-    F --> T[答案、引用与调用级审计]
+~~~text
+PDF / TXT / HTML / Markdown / MinerU Content List
+    → MinerU PDF 解析与文本标准化
+    → 章节层级、物理页来源与结构化分块
+    → SQLite FTS5 倒排索引
+    → BM25 稀疏召回 + 规则化同义扩展 + 信息锚点过滤
+    → 文档绑定与证据胶囊
+    → 固定角色协作：规划 → 检索 → 核验 / 计算 → 格式化与审计
+    → 结构化答案、证据链与 Token 统计
 ~~~
 
-### 1. 异构文档解析与标准化
+### 规则化语义扩展与混合检索
 
-使用 PyMuPDF4LLM 将 PDF 按物理页转换为 Markdown，并统一处理 TXT 与 HTML。标准化阶段修复中文字符间距、跨行断句和软换行，标记重复页眉页脚，保留表格结构、页码与来源信息。
+使用公司和产品别名、指标同义表达扩展查询，结合年份、数字、条款和例外条件构造锚点。SQLite FTS5 建立真正的倒排表，以 BM25 召回候选章节片段，再对命中的原始约束加权。查询参数绑定，支持领域和文档范围过滤，不使用 embedding 模型或向量数据库。
 
-解析后的文档进入统一目录，检索结果保留 `doc_id`、`page_id` 和源文件路径，便于将答案回溯到原始材料。
+同义组取自项目已有的 `query_resources/synonyms.yaml`，扩展只作用于当前查询触发的分组，并限制新增词数量。扩展用于召回候选，不替换证据中的原始指标、单位和业务口径。适配器保留竞赛检索的 `DocumentIndex / Page / SearchHit` 接口，已有查询规划、补证、计算和审计流程继续使用。
 
-### 2. 无向量的多粒度检索
+### 问题分流与确定性裁决
 
-检索分为文档定位、页面评分和页内证据截取三个层次：
+按照问题格式、数字关系、跨文档结构与证据状态分流，选择联合判断、逐选项核验或计算。对显式形式化的数字和规则命题，提供比较、四则运算及 `all / any` 组合判定，使用 Decimal 和有界 AST 解释执行，不调用 `eval / exec`。
 
-- 文档级：结合公司全称、简称、产品名、文件标题和年份，限定候选材料。
-- 页面级：以 BM25 为基础，叠加实体、年份、数字、指标名称及低频约束短语的词面匹配。
-- 证据级：围绕查询锚点截取局部上下文，针对表格回溯表头与单位，针对连续条款扩展相邻内容。
+事实必须关联实际检索证据中的原文引用。缺失事实、非法表达式、除零或来源校验失败返回 `unknown`，回到语义核验路径。自然语言问题沿用竞赛的规划和裁决模块；调用方可通过题目中的 `formal` 字段提交已结构化命题，进入本地零模型调用的裁决节点。
 
-金融问题中的主体、时间、数值和条款原文具有较强的词面约束。采用词法检索可以直接检查召回依据，减少额外模型与索引服务的部署成本。对大幅语义改写、隐含主体及跨文档关系，词面检索仍存在覆盖不足，需要依靠查询规划和补检索处理。
+### 固定工作流与上下文预算
 
-### 3. 原子约束驱动的 Agent 编排
+保留竞赛时的任务规划、文档绑定、证据整理、选项裁决、计算和审计代码，以职责固定、上下文按任务隔离的方式协作。仅需要原文的节点加载精选证据，计算节点接收变量和公式，格式化节点处理输出契约，避免各节点重复接收完整文档。
 
-将问题和选项拆解为主体、期间、指标、单位、数值、条件、例外和量词等可核验约束。根据证据覆盖情况，动态选择联合裁决、逐选项核验或计算路线。
+证据数量、片段字符数、输出长度、补检索轮次及总 Token 预算由配置统一控制。模型请求前预留预算，响应后以服务返回的 usage 汇总消耗。计算和规则类任务优先由确定性执行承担，可复用同题已出现的可审计数值；尚不提供通用共享 FactStore。
 
-证据不足时，针对缺失约束生成 Query Repair 或 Bridge 查询，而非重复检索全部材料。证据进入模型前整理为带来源的 Evidence Capsule，保留相关原文、检索分数和页面信息。裁决结果包含支持、反驳或未知结论，并关联证据与公开推理摘要。
+### MinerU 解析与章节索引
 
-任务规划、检索、证据压缩、裁决、计算和审计分别承担不同职责。编排依据当前问题及证据状态，不以题号或参考答案决定路径。
+PDF 默认调用 MinerU 4.x 的 `mineru-kit parse`，文本材料复用已有 TXT / HTML 处理函数。章节分块保留：
 
-### 4. 语义判断与确定性计算分离
+- `domain / doc_id / chunk_id`：领域、文档与片段标识。
+- `section`：完整标题层级。
+- `pages`：来源中存在页码时记录真实页码；不推测未知页码。
+- `source / sha256`：源文件定位与片段内容指纹。
 
-金融计算采用“模型生成变量与计算逻辑—受限 Python 执行—结果与证据联合审计”的机制。模型负责识别业务口径及公式，程序负责数值执行，格式化与审计环节核对计算结果和输出契约。
+普通正文按章节和长度分块，长段落采用滑动 overlap；表格作为原子块保留，允许超过软字符预算。分块写入 `sections.jsonl`，同时写入 SQLite 的片段元数据表和 FTS5 倒排表。MinerU Content List v1 的零基页码转为一基页码，Markdown 的页标记也可直接读取。
 
-执行器通过 AST 白名单限制可用语法与函数，用于同比增幅、占比、百分点差、单位换算及排序等任务。该机制降低模型心算带来的波动，但不能替代对操作数来源和业务口径的核验，也不等同于完整的安全沙箱。
+## 比赛运行结果
 
-### 5. 结构化输出与调用级追溯
+提交报告记录的 100 题全量运行，五个领域各 20 题：
 
-答案格式由本地程序统一处理，包括选项顺序、数值精度、百分号及空值。调用日志记录请求、响应、检索证据、执行路线、计算结果、异常和原始 Token usage。
-
-EvidenceTable 通过 `call_id`、任务路线、选项、文档、页码及 SHA-256 将模型调用与原文片段关联。结果采用原子写入，支持运行中断后的恢复与逐题复核。
-
-## 技术栈
-
-| 模块 | 技术 |
+| 指标 | 结果 |
 |---|---|
-| 开发与数据结构 | Python、Pydantic、类型化状态、并发执行 |
-| 模型调用 | Qwen3.7-Max、DashScope OpenAI-compatible API |
-| 文档处理 | PyMuPDF4LLM、Markdown、TXT / HTML 解析、文本标准化 |
-| 检索 | BM25、中文字符 n-gram、实体别名、关键词锚点、相邻页扩展 |
-| Agent 方法 | Query Planning、原子约束、证据压缩、动态路由、Query Repair / Bridge |
-| 计算与审计 | AST 白名单、受限 Python、EvidenceTable、SHA-256、Token 统计 |
+| 模型 | Qwen3.7-Max 固定快照 |
+| 并发 | 4 workers |
+| API 调用 | 248 次成功，0 次错误 |
+| 索引就绪后的推理耗时 | 24 分 14.296 秒 |
+| 输入 / 输出 Token | 540,656 / 32,149 |
+| 总 Token | 572,805，题均约 5,728 |
 
-## 设计分析与失败复盘
+API 调用成功率是运行指标，B 榜得分为赛事评价结果。更多信息见 [运行说明](docs/competition-reproduction.md) 和 [真实失败复盘](docs/bad-cases.md)。
 
-项目中的主要误差并非都来自模型推理。页面召回、证据完整性、操作数共享和业务口径选择需要分别评估。
+## 安装与快速验证
 
-例如，`fin_b_001` 已召回目标年报页面，但证据窗口在目标表格行之前截断，后续又受到不同收入口径的干扰；`fin_b_003` 中，计算选项缺少已在同题其他调用中出现的营业收入；`res_b_005` 则涉及正文近似值与表格精确值的基准选择，两个公式本身均计算正确。
+Python 3.11+，SQLite 需要启用 FTS5。问答依赖与 MinerU 解析环境分别安装，密钥放入本地 `.env` 或环境变量，不提交 Git。
 
-这些样例说明，仅提高 top-k 或更换模型不足以处理全部问题。改进应分别针对表格完整性、带来源的事实共享、精度与口径冲突开展，并通过回归测试验证。详细记录见 [真实失败分析](docs/bad-cases.md) 与 [设计思路](docs/design-notes.md)。其中已实现的机制和待验证方案均有标注，未开展完整消融的策略不单独归因其分数收益。
+~~~powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-## 工程结构与使用
+# 无需模型密钥：合成文档 → 章节分块 → 倒排索引
+.\.venv\Scripts\python.exe finagent.py preprocess --input examples/corpus --output output/preprocessed
+.\.venv\Scripts\python.exe finagent.py search --database output/preprocessed/index.sqlite3 --domain financial_reports --query "经营现金流"
+.\.venv\Scripts\python.exe finagent.py judge --input examples/rule.json
+~~~
+
+MinerU 建议使用独立环境安装 `requirements-mineru.txt`，并将其 `Scripts` / `bin` 加入 PATH，使问答进程能够调用 `mineru-kit`。首次解析会下载模型权重；安装和资源需求见 [MinerU 官方指南](https://opendatalab.github.io/MinerU/quick_start/)。
+
+~~~powershell
+# input/<domain>/document.pdf；处理全部 PDF 页
+.\.venv\Scripts\python.exe finagent.py preprocess --input input --output output/preprocessed --parse-pdf
+
+# 输入符合题目 Schema 的 JSON，调用真实问答流程
+$env:DASHSCOPE_API_KEY="your-api-key"
+.\.venv\Scripts\python.exe finagent.py ask --question-file examples/question.json --config config/finagent.yaml
+~~~
+
+批量入口继续提供 `generate_answer.py`、`run_preprocess.py` 和 `run_reproduce.py`。`run_preprocess.py` 默认走 MinerU，可显式选择 `--parser pymupdf4llm` 使用保留的预处理器。格式化结果、调用证据和原始 usage 随任务输出。
+
+## 代码结构
 
 ~~~text
-src/finqa_agent/          # 检索、推理、计算、运行与审计
-src/preprocess/           # PDF / TXT / HTML 解析与标准化
-config/                  # 模型、证据预算与运行配置
-scripts/                 # 证据构建、验收与辅助工具
-tests/                   # 问答与复现流程回归测试
-financial_qa_agent/       # LangGraph 封装、领域工具与交互前端
-docs/                    # 技术说明、失败分析与复现说明
-.github/workflows/       # 离线测试与发布文件检查
+finagent.py                         # 统一 CLI
+src/preprocess/                     # 原预处理器 + MinerU + 章节分块
+src/finqa_agent/core/                # 实体、约束和问题分流
+src/finqa_agent/retrieval/           # 原检索 + 同义扩展 + FTS5 适配
+src/finqa_agent/reasoning/           # 原竞赛编排、裁决、补证及形式化节点
+src/finqa_agent/calculation/         # 原计算器 + Decimal / AST 规则执行器
+src/finqa_agent/runtime/             # API、Token 预算、日志与原子落盘
+query_resources/                    # 规则化语义扩展资源
+config/config.ultra.yaml            # 保留的竞赛配置
+config/finagent.yaml                # FinAgent-Lite 章节索引配置
+examples/                           # 合成语料和规则输入
+tests/                              # 离线回归测试
 ~~~
-
-批量问答入口为 `generate_answer.py`，从原始输入依次执行预处理和问答。预处理与索引就绪后的推理也可分别通过 `run_preprocess.py`、`run_reproduce.py` 运行。安装、数据格式及命令参数见 [运行与复现说明](docs/competition-reproduction.md)。
-
-回归测试和发布检查：
 
 ~~~powershell
-# 仓库根目录：问答与复现模块
-python -m pip install -r requirements.txt
-python -m unittest discover -s tests -v
-python scripts/audit_public_release.py
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe scripts/audit_public_release.py
 ~~~
 
-公开仓库提供合成样例，不包含比赛原始文档、完整题库与标注、答案 CSV、API 日志、索引缓存或密钥。接入外部文档时需自行确认数据授权，并在本地配置模型凭据。数据准备见 [数据说明](docs/data-and-usage.md)，离线检查结果见 [工程验证记录](docs/release-checks.md)。本项目用于技术研究与工程展示，不构成投资或合规建议。
-
-## 赛后工程整理
-
-赛后使用 LangChain / LangGraph 对任务规划、领域检索和证据汇总进行封装，显式维护 `subquestions`、`subquestion_results`、`evidence`、`token_usage`、`trace` 和 `final_answer`。通过 `Send` 派发子问题 worker，并使用 reducer 合并并行节点的返回结果。Max 负责子问题规划，Flash 负责领域工具调用、证据压缩和最终汇总。
-
-配套 FastAPI 与交互前端，通过 NDJSON 展示节点状态、可折叠的工具输入输出、公开执行摘要、证据引用和分模型 Token 用量。页面索引增加页间双向 overlap 与页内滑动切块，减少分页边缘漏检。计算工具已封装，自动计算节点和题级事实共享仍待完善。
-
-交互演示默认使用合成文档，无需 API Key：
-
-~~~powershell
-cd financial_qa_agent
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
-Copy-Item .env.example .env
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --port 8000
-~~~
-
-访问 <http://127.0.0.1:8000>。真实模型模式通过本地 `.env` 配置；演示模式仅验证流程，不评估模型准确率。完整安装说明见 [交互工程说明](financial_qa_agent/README.md)，状态与工具实现见 [Agent 架构说明](docs/architecture.md)。
+架构和字段说明见 [工作流与接口](docs/architecture.md)，数据处理见 [数据说明](docs/data-and-usage.md)。公开仓库不分发比赛完整数据、题库、答案、运行日志、索引数据库或模型密钥。

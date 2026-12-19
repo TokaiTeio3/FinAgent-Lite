@@ -29,6 +29,7 @@ def main() -> None:
     parser.add_argument("--input", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--workers", default=4, type=int)
+    parser.add_argument("--parser", choices=("mineru", "pymupdf4llm"), default="mineru")
     args = parser.parse_args()
 
     input_path = args.input.resolve()
@@ -38,6 +39,23 @@ def main() -> None:
     if output.exists() and any(output.iterdir()):
         raise SystemExit(f"output directory must be empty: {output}")
     output.mkdir(parents=True, exist_ok=True)
+
+    if args.parser == "mineru":
+        import json
+        import shutil
+        from src.preprocess.mineru_pipeline import build
+        from src.preprocess.prepare_data import unzip_dataset
+        if input_path.is_file():
+            unzip_dataset(input_path, output / "raw_dataset")
+            dataset_root = resolve_dataset_root(output / "raw_dataset")
+        else:
+            dataset_root = resolve_dataset_root(input_path)
+        raw = dataset_root / "raw" if (dataset_root / "raw").is_dir() else dataset_root
+        report = build(raw, output / "mineru_work", parse_pdf=True)
+        shutil.copytree(output / "mineru_work" / "processed_data", output / "processed_data")
+        (output / "preprocess_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+        print(f"processed_data: {output / 'processed_data'}")
+        return
 
     command = [
         sys.executable,
